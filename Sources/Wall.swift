@@ -14,6 +14,18 @@ final class Wall: ObservableObject {
     @Published private(set) var focusedID: UUID
     @Published var audioMode: AudioMode = .focus { didSet { routeAudio() } }
 
+    enum SplitMode: String, CaseIterable, Identifiable {
+        case auto = "Auto (along the hinge)"
+        case sideBySide = "Side by side"
+        case stacked = "Top and bottom"
+        var id: Self { self }
+    }
+
+    @Published var splitMode: SplitMode =
+        SplitMode(rawValue: UserDefaults.standard.string(forKey: "splitMode") ?? "") ?? .auto {
+        didSet { UserDefaults.standard.set(splitMode.rawValue, forKey: "splitMode") }
+    }
+
     // One shared file picker / URL prompt for all panes (several .fileImporter
     // modifiers in sibling views don't work reliably in SwiftUI).
     @Published var showFilePicker = false
@@ -84,40 +96,73 @@ final class Wall: ObservableObject {
 
     // MARK: Layout
 
-    /// Splits the panes into rows, picking whichever arrangement gives the smallest pane
-    /// the most 16:9 picture for the current screen. This is what makes the same app work
-    /// on the narrow outer display, the wide inner display, and in either orientation.
-    func rows(in size: CGSize) -> [[PlayerPane]] {
-        let shape = Self.bestShape(count: panes.count, in: size)
-        var rows: [[PlayerPane]] = []
-        var i = 0
-        for columns in shape {
-            rows.append(Array(panes[i ..< i + columns]))
-            i += columns
-        }
-        return rows
+    /// How the panes are grouped: `columns == true` means groups are side-by-side columns
+    /// (each stacked top-to-bottom inside); otherwise groups are rows (each split left-to-right).
+    struct Arrangement {
+        var columns: Bool
+        var groups: [[PlayerPane]]
     }
 
-    static func bestShape(count n: Int, in size: CGSize) -> [Int] {
-        let candidates: [[Int]]
-        switch n {
-        case 1: candidates = [[1]]
-        case 2: candidates = [[2], [1, 1]]
-        case 3: candidates = [[2, 1], [1, 2], [3], [1, 1, 1]]
-        default: candidates = [[2, 2], [4], [1, 1, 1, 1], [3, 1]]
+    /// Picks the arrangement for the current screen.
+    /// - Unfolded (near-square inner display): split along the hinge so every picture sits
+    ///   entirely on one half and none crosses the fold. In portrait the hinge runs top to
+    ///   bottom (panes side by side); in landscape it runs left to right (panes stacked).
+    /// - Folded (tall/wide outer display): whatever gives the smallest pane the most picture.
+    /// - "Side by side" / "Top and bottom" override Auto on any screen.
+    func arrangement(in size: CGSize, portrait: Bool) -> Arrangement {
+        let n = panes.count
+        let shape: (columns: Bool, sizes: [Int])
+        switch splitMode {
+        case .sideBySide:
+            shape = (true, Self.halves(n))
+        case .stacked:
+            shape = (false, Self.halves(n))
+        case .auto:
+            let aspect = size.width / max(size.height, 1)
+            if n > 1, aspect > 0.75, aspect < 1.33 {
+                shape = (portrait, Self.halves(n))
+            } else {
+                shape = Self.bestFit(count: n, in: size)
+            }
         }
+        var groups: [[PlayerPane]] = []
+        var i = 0
+        for k in shape.sizes {
+            groups.append(Array(panes[i ..< i + k]))
+            i += k
+        }
+        return Arrangement(columns: shape.columns, groups: groups)
+    }
+
+    /// Panes per half: 1 | 1+1 | 1+2 | 2+2.
+    static func halves(_ n: Int) -> [Int] {
+        [[1], [1, 1], [1, 2], [2, 2]][min(max(n, 1), 4) - 1]
+    }
+
+    static func bestFit(count n: Int, in size: CGSize) -> (columns: Bool, sizes: [Int]) {
+        let groupings: [[Int]]
+        switch n {
+        case 1: groupings = [[1]]
+        case 2: groupings = [[1, 1]]
+        case 3: groupings = [[1, 2], [2, 1], [1, 1, 1]]
+        default: groupings = [[2, 2], [1, 1, 1, 1], [1, 3], [3, 1]]
+        }
+        let candidates = groupings.flatMap { [(columns: true, sizes: $0), (columns: false, sizes: $0)] }
         guard size.width > 0, size.height > 0 else { return candidates[0] }
 
         // Area of the smallest pane's letterboxed 16:9 picture; ties go to total area.
-        func score(_ shape: [Int]) -> (CGFloat, CGFloat) {
-            let rowHeight = size.height / CGFloat(shape.count)
+        func score(_ c: (columns: Bool, sizes: [Int])) -> (CGFloat, CGFloat) {
             var smallest = CGFloat.greatestFiniteMagnitude
             var total: CGFloat = 0
-            for columns in shape {
-                let width = min(size.width / CGFloat(columns), rowHeight * 16 / 9)
+            for k in c.sizes {
+                let groupCount = CGFloat(c.sizes.count)
+                let cell = c.columns
+                    ? CGSize(width: size.width / groupCount, height: size.height / CGFloat(k))
+                    : CGSize(width: size.width / CGFloat(k), height: size.height / groupCount)
+                let width = min(cell.width, cell.height * 16 / 9)
                 let area = width * width * 9 / 16
                 smallest = min(smallest, area)
-                total += area * CGFloat(columns)
+                total += area * CGFloat(k)
             }
             return (smallest, total)
         }

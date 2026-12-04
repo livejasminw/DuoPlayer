@@ -10,12 +10,8 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
     /// The surface VLC renders into. It lives as long as the pane and is moved between
     /// SwiftUI hosts when the layout changes (fold/unfold, rotation, pane count), so the
     /// video output never has to be torn down and playback never hiccups.
-    let videoView: UIView = {
-        let view = UIView()
-        view.backgroundColor = .black
-        view.isUserInteractionEnabled = false
-        return view
-    }()
+    /// Starts non-zero so libVLC never sets up its renderer against a 0×0 view.
+    let videoView: UIView = VideoSurface(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
 
     @Published private(set) var title = ""
     @Published private(set) var hasMedia = false
@@ -63,6 +59,8 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
             "file-caching": 300,
         ])
         player.media = media
+        // Make sure the surface has its real on-screen size before VLC builds its renderer.
+        videoView.superview?.layoutIfNeeded()
         title = url.isFileURL
             ? url.deletingPathExtension().lastPathComponent
             : (url.host ?? url.absoluteString)

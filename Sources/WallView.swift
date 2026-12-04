@@ -8,16 +8,22 @@ struct WallView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rows = wall.rows(in: geo.size)
-            VStack(spacing: 2) {
-                ForEach(rows.indices, id: \.self) { r in
-                    HStack(spacing: 2) {
-                        ForEach(rows[r]) { pane in
+            let layout = wall.arrangement(in: geo.size, portrait: isPortrait)
+            // Wider gap between the two halves keeps pictures off the crease.
+            let outer = layout.columns
+                ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+            let inner = layout.columns
+                ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+            outer {
+                ForEach(layout.groups.indices, id: \.self) { g in
+                    inner {
+                        ForEach(layout.groups[g]) { pane in
                             PaneView(pane: pane, wall: wall)
                         }
                     }
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(Color.black.ignoresSafeArea())
         .overlay(alignment: .top) { bar.padding(.top, 4) }
@@ -41,6 +47,12 @@ struct WallView: View {
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
     }
 
+    /// Re-read on every layout pass (rotation changes the geometry, which re-runs the body).
+    private var isPortrait: Bool {
+        let scene = UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene
+        return scene?.interfaceOrientation.isLandscape != true
+    }
+
     @ViewBuilder private var bar: some View {
         if barOpen {
             HStack(spacing: 14) {
@@ -54,6 +66,15 @@ struct WallView: View {
                     .accessibilityLabel("Play all")
                 Button { wall.pauseAll() } label: { Image(systemName: "pause.fill") }
                     .accessibilityLabel("Pause all")
+
+                Menu {
+                    Picker("Split", selection: $wall.splitMode) {
+                        ForEach(Wall.SplitMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                } label: {
+                    Image(systemName: wall.splitMode == .stacked ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                }
+                .accessibilityLabel("Split direction")
 
                 Menu {
                     Picker("Sound from", selection: $wall.audioMode) {
