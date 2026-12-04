@@ -174,7 +174,7 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
 extension Int {
     /// Milliseconds as m:ss or h:mm:ss.
     var clock: String {
-        let s = max(self, 0) / 1000
+        let s = Swift.max(self, 0) / 1000
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
     }
