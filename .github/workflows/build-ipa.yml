@@ -1,0 +1,58 @@
+# Builds an unsigned DuoPlayer.ipa on a GitHub-hosted Mac.
+# Download it from the run's "Artifacts" section, then sign + install it with Sideloadly.
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen and CocoaPods
+        run: |
+          brew install xcodegen
+          command -v pod >/dev/null || sudo gem install cocoapods
+
+      - name: Generate project and install MobileVLCKit
+        run: |
+          xcodegen generate
+          pod install --repo-update
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace DuoPlayer.xcworkspace \
+            -scheme DuoPlayer \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/DuoPlayer.app"
+          test -d "$APP" || { echo "DuoPlayer.app not found"; exit 1; }
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../DuoPlayer.ipa Payload)
+          ls -lh DuoPlayer.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuoPlayer-ipa
+          path: DuoPlayer.ipa
+          retention-days: 30
