@@ -12,7 +12,11 @@ targets:
   DuoPlayer:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      # Your instrument and drum recordings (see Sounds/README.md), copied into the app as a folder.
+      - path: Sounds
+        type: folder
     # Shared scheme so command-line builds (GitHub Actions) can find it.
     scheme: {}
     settings:

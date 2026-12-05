@@ -9,26 +9,15 @@ struct WallView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let layout = wall.arrangement(in: geo.size, portrait: isPortrait)
-            // Wider gap between the two halves keeps pictures off the crease.
-            let outer = layout.columns
-                ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
-            let inner = layout.columns
-                ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
-            outer {
-                ForEach(layout.groups.indices, id: \.self) { g in
-                    inner {
-                        ForEach(layout.groups[g]) { pane in
-                            PaneView(pane: pane, wall: wall)
-                        }
-                    }
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
+            TileView(tile: wall.arrangement(in: geo.size, portrait: isPortrait), wall: wall)
+                .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(Color.black.ignoresSafeArea())
         .overlay(alignment: .top) {
             if !wall.cleanScreen { bar.padding(.top, 4).transition(.opacity) }
+        }
+        .overlay(alignment: .bottom) {
+            DrumPanelHost(drums: wall.drums)
         }
         .overlay {
             if showCleanHint {
@@ -81,11 +70,19 @@ struct WallView: View {
     @ViewBuilder private var bar: some View {
         if barOpen {
             HStack(spacing: 14) {
-                Picker("Panes", selection: Binding(get: { wall.count }, set: { wall.setCount($0) })) {
-                    ForEach(1 ... Wall.maxPanes, id: \.self) { Text("\($0)").tag($0) }
+                Menu {
+                    Picker("Panes", selection: Binding(get: { wall.count }, set: { wall.setCount($0) })) {
+                        ForEach(1 ... Wall.maxPanes, id: \.self) { n in
+                            Text(n == 1 ? "1 pane" : "\(n) panes").tag(n)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.grid.3x2")
+                        Text("\(wall.count)").font(.subheadline.monospacedDigit().bold())
+                    }
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 150)
+                .accessibilityLabel("Number of panes, \(wall.count)")
 
                 Button { wall.playAll() } label: { Image(systemName: "play.fill") }
                     .accessibilityLabel("Play all")
@@ -106,7 +103,7 @@ struct WallView: View {
                 }
                 .accessibilityLabel("Audio mixer")
                 .popover(isPresented: $wall.showMixer) {
-                    MixerView(wall: wall)
+                    MixerView(wall: wall, drums: wall.drums)
                         .presentationCompactAdaptation(.popover)
                 }
 
@@ -129,6 +126,40 @@ struct WallView: View {
             }
             .foregroundStyle(.white)
             .accessibilityLabel("Show toolbar")
+        }
+    }
+}
+
+/// Draws a layout tree from `Wall.arrangement`: a pane, or a row or column of tiles.
+private struct TileView: View {
+    let tile: Wall.Tile
+    @ObservedObject var wall: Wall
+
+    var body: some View {
+        switch tile {
+        case .pane(let pane):
+            PaneView(pane: pane, wall: wall)
+        case let .stack(horizontal, spacing, children):
+            let layout = horizontal
+                ? AnyLayout(HStackLayout(spacing: spacing)) : AnyLayout(VStackLayout(spacing: spacing))
+            layout {
+                ForEach(children) { child in
+                    TileView(tile: child, wall: wall)
+                }
+            }
+        }
+    }
+}
+
+/// Shows the hidden drum panel when it's been called up from the controller.
+private struct DrumPanelHost: View {
+    @ObservedObject var drums: DrumMachine
+
+    var body: some View {
+        if drums.showPanel {
+            DrumPanelView(drums: drums)
+                .padding(8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

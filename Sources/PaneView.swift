@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One tile of the wall: the video plus its own, independent controls.
+/// One tile of the wall: the video plus its own, independent controls, or a Chordfield instrument.
 struct PaneView: View {
     @ObservedObject var pane: PlayerPane
     @ObservedObject var wall: Wall
@@ -18,13 +18,19 @@ struct PaneView: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < 300 || geo.size.height < 170
+            // Nine panes on a phone: keep only play/pause and the seek bar.
+            let tiny = geo.size.width < 200 || geo.size.height < 130
             ZStack {
-                VLCVideoView(pane: pane)
+                if let instrument = pane.instrument {
+                    InstrumentView(instrument: instrument, pane: pane, wall: wall, compact: compact)
+                } else {
+                    VLCVideoView(pane: pane)
 
-                if !pane.hasMedia {
-                    emptyState(compact: compact)
-                } else if controlsVisible && !wall.cleanScreen {
-                    controls(compact: compact).transition(.opacity)
+                    if !pane.hasMedia {
+                        emptyState(compact: compact)
+                    } else if controlsVisible && !wall.cleanScreen {
+                        controls(compact: compact, tiny: tiny).transition(.opacity)
+                    }
                 }
 
                 if let message = pane.errorMessage {
@@ -54,7 +60,8 @@ struct PaneView: View {
                     poke()
                 }
             }
-            .gesture(zoomGesture(in: geo.size))
+            // An instrument pane uses the drag for playing, so no zoom there.
+            .gesture(zoomGesture(in: geo.size), including: pane.instrument == nil ? .all : .subviews)
         }
         .overlay {
             if multi && focused && !wall.cleanScreen {
@@ -79,8 +86,12 @@ struct PaneView: View {
                 .foregroundStyle(.white.opacity(0.5))
             if !compact { Text("Empty pane").font(.headline) }
             HStack {
-                Button { wall.pickFile(for: pane) } label: { Label("File", systemImage: "folder") }
-                Button { wall.promptURL(for: pane) } label: { Label("URL", systemImage: "link") }
+                Button { wall.pickFile(for: pane) } label: { emptyLabel("File", "folder", compact) }
+                Button { wall.promptURL(for: pane) } label: { emptyLabel("URL", "link", compact) }
+                Button { pane.startInstrument(); wall.focus(pane) } label: {
+                    emptyLabel("Instrument", "pianokeys", compact)
+                }
+                .accessibilityLabel("Play an instrument in this pane")
             }
             .buttonStyle(.bordered)
             .controlSize(compact ? .small : .regular)
@@ -92,9 +103,17 @@ struct PaneView: View {
         .foregroundStyle(.white)
     }
 
+    @ViewBuilder private func emptyLabel(_ title: String, _ icon: String, _ compact: Bool) -> some View {
+        if compact {
+            Image(systemName: icon).accessibilityLabel(title)
+        } else {
+            Label(title, systemImage: icon)
+        }
+    }
+
     // MARK: Controls
 
-    private func controls(compact: Bool) -> some View {
+    private func controls(compact: Bool, tiny: Bool) -> some View {
         ZStack {
             LinearGradient(
                 colors: [.black.opacity(0.65), .clear, .clear, .black.opacity(0.75)],
@@ -106,10 +125,12 @@ struct PaneView: View {
                 topBar(compact: compact)
                 Spacer(minLength: 0)
                 ZStack {
-                    transport(compact: compact)
-                    HStack {
-                        Spacer()
-                        zoomStrip(compact: compact)
+                    transport(compact: compact, tiny: tiny)
+                    if !tiny {
+                        HStack {
+                            Spacer()
+                            zoomStrip(compact: compact)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -145,6 +166,9 @@ struct PaneView: View {
         Menu {
             Button { wall.pickFile(for: pane) } label: { Label("Open file…", systemImage: "folder") }
             Button { wall.promptURL(for: pane) } label: { Label("Open stream URL…", systemImage: "link") }
+            Button { pane.startInstrument(); wall.focus(pane) } label: {
+                Label("Play an instrument here", systemImage: "pianokeys")
+            }
             Toggle(isOn: $pane.loops) { Label("Loop", systemImage: "repeat") }
             Picker(selection: $pane.rate) {
                 ForEach(Self.speeds, id: \.self) { Text(String(format: "%gx", $0)).tag($0) }
@@ -165,16 +189,20 @@ struct PaneView: View {
         .accessibilityLabel("Pane options")
     }
 
-    private func transport(compact: Bool) -> some View {
+    private func transport(compact: Bool, tiny: Bool) -> some View {
         HStack(spacing: compact ? 20 : 36) {
-            Button { pane.skip(seconds: -10); poke() } label: { Image(systemName: "gobackward.10") }
-                .font(compact ? .body : .title2)
+            if !tiny {
+                Button { pane.skip(seconds: -10); poke() } label: { Image(systemName: "gobackward.10") }
+                    .font(compact ? .body : .title2)
+            }
             Button { pane.togglePlay(); poke() } label: {
                 Image(systemName: pane.isPlaying ? "pause.fill" : "play.fill")
             }
             .font(compact ? .title2 : .largeTitle)
-            Button { pane.skip(seconds: 10); poke() } label: { Image(systemName: "goforward.10") }
-                .font(compact ? .body : .title2)
+            if !tiny {
+                Button { pane.skip(seconds: 10); poke() } label: { Image(systemName: "goforward.10") }
+                    .font(compact ? .body : .title2)
+            }
         }
     }
 

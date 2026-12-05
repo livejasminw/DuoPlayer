@@ -2,7 +2,8 @@ import UIKit
 import MobileVLCKit
 
 /// One independent player: its own libVLC media player, its own video surface,
-/// and its own transport/audio state. Up to four of these run side by side.
+/// and its own transport/audio state. Up to nine of these run side by side.
+/// A pane can also be a Chordfield instrument instead of a video.
 final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayerDelegate {
     let id = UUID()
     let player = VLCMediaPlayer()
@@ -32,6 +33,15 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
     /// Set by the wall in "focused pane only" audio mode.
     @Published var routedMute = false { didSet { applyAudio() } }
 
+    /// Set when the pane is an instrument instead of a video. Volume, mute and solo apply to it too.
+    @Published private(set) var instrument: HarmonyInstrument?
+
+    /// What the mixer calls this pane; nil when it's empty.
+    var mixerTitle: String? {
+        if instrument != nil { return HarmonyInstrument.name }
+        return hasMedia ? title : nil
+    }
+
     var isSilent: Bool { userMuted || routedMute }
 
     private var scopedURL: URL?
@@ -49,6 +59,7 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
     }
 
     deinit {
+        instrument?.stop()
         link?.invalidate()
         player.stop()
         scopedURL?.stopAccessingSecurityScopedResource()
@@ -57,6 +68,7 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
     // MARK: Media
 
     func open(_ url: URL) {
+        endInstrument()
         release()
         // Files picked from the Files app are security-scoped; hold access while playing.
         if url.isFileURL, url.startAccessingSecurityScopedResource() {
@@ -82,6 +94,7 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
     }
 
     func close() {
+        endInstrument()
         release()
         title = ""
         hasMedia = false
@@ -91,6 +104,20 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
         durationMs = 0
         errorMessage = nil
         setZoom(1)
+    }
+
+    // MARK: Instrument
+
+    /// Turns the pane into a Chordfield instrument (closing any video).
+    func startInstrument() {
+        close()
+        instrument = HarmonyInstrument()
+        applyAudio()
+    }
+
+    private func endInstrument() {
+        instrument?.stop()
+        instrument = nil
     }
 
     private func release() {
@@ -132,6 +159,7 @@ final class PlayerPane: NSObject, ObservableObject, Identifiable, VLCMediaPlayer
     // MARK: Audio
 
     private func applyAudio() {
+        instrument?.setGain(isSilent ? 0 : Float(volume) / 100)
         let audio: VLCAudio? = player.audio
         guard let audio else { return }
         audio.volume = volume
