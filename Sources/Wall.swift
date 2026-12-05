@@ -12,7 +12,36 @@ final class Wall: ObservableObject {
 
     @Published private(set) var panes: [PlayerPane]
     @Published private(set) var focusedID: UUID
-    @Published var audioMode: AudioMode = .focus { didSet { routeAudio() } }
+    /// Defaults to mixing every pane; each pane's level is set in the mixer.
+    @Published var audioMode: AudioMode =
+        AudioMode(rawValue: UserDefaults.standard.string(forKey: "audioMode") ?? "") ?? .mix {
+        didSet {
+            UserDefaults.standard.set(audioMode.rawValue, forKey: "audioMode")
+            routeAudio()
+        }
+    }
+
+    /// Clean screen: hides the toolbar and every pane's controls. Long-press a pane to toggle.
+    @Published var cleanScreen = false
+    @Published var showMixer = false
+
+    enum DollySpeed: String, CaseIterable, Identifiable {
+        case slow = "Slow", medium = "Medium", fast = "Fast"
+        var id: Self { self }
+        /// How long each doubling of zoom takes (1× → 10× is ~3.3 doublings).
+        var secondsPerDoubling: Double {
+            switch self {
+            case .slow: return 1.2
+            case .medium: return 0.6
+            case .fast: return 0.25
+            }
+        }
+    }
+
+    @Published var dollySpeed: DollySpeed =
+        DollySpeed(rawValue: UserDefaults.standard.string(forKey: "dollySpeed") ?? "") ?? .medium {
+        didSet { UserDefaults.standard.set(dollySpeed.rawValue, forKey: "dollySpeed") }
+    }
 
     enum SplitMode: String, CaseIterable, Identifiable {
         case auto = "Auto (along the hinge)"
@@ -36,6 +65,7 @@ final class Wall: ObservableObject {
         let first = PlayerPane()
         panes = [first]
         focusedID = first.id
+        routeAudio()
     }
 
     var count: Int { panes.count }
@@ -67,6 +97,20 @@ final class Wall: ObservableObject {
         focusedID = pane.id
         audioMode = .focus
         routeAudio()
+    }
+
+    /// Unmute every pane and set them all to unity gain.
+    func resetMix() {
+        audioMode = .mix
+        for pane in panes {
+            pane.userMuted = false
+            pane.volume = 100
+        }
+    }
+
+    /// Dolly every pane to the same zoom.
+    func dollyAll(to zoom: CGFloat) {
+        panes.forEach { $0.dolly(to: zoom, secondsPerDoubling: dollySpeed.secondsPerDoubling) }
     }
 
     func playAll() { panes.forEach { $0.play() } }

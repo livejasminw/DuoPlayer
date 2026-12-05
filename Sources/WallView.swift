@@ -5,6 +5,7 @@ struct WallView: View {
     @ObservedObject var wall: Wall
     @State private var barOpen = true
     @State private var urlText = ""
+    @State private var showCleanHint = false
 
     var body: some View {
         GeometryReader { geo in
@@ -26,7 +27,31 @@ struct WallView: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .top) { bar.padding(.top, 4) }
+        .overlay(alignment: .top) {
+            if !wall.cleanScreen { bar.padding(.top, 4).transition(.opacity) }
+        }
+        .overlay {
+            if showCleanHint {
+                Text("Long-press a video to show controls")
+                    .font(.footnote.bold())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .foregroundStyle(.white)
+                    .environment(\.colorScheme, .dark)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: wall.cleanScreen) { _, clean in
+            if clean { wall.showMixer = false }
+            withAnimation { showCleanHint = clean }
+            guard clean else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                withAnimation(.easeOut(duration: 0.4)) { showCleanHint = false }
+            }
+        }
         .fileImporter(isPresented: $wall.showFilePicker, allowedContentTypes: [.item]) { result in
             // .item, not .movie: VLC plays MKV, AVI, FLAC, etc. that iOS doesn't classify as movies.
             if case .success(let url) = result { wall.open(url) }
@@ -76,14 +101,17 @@ struct WallView: View {
                 }
                 .accessibilityLabel("Split direction")
 
-                Menu {
-                    Picker("Sound from", selection: $wall.audioMode) {
-                        ForEach(Wall.AudioMode.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                } label: {
-                    Image(systemName: wall.audioMode == .focus ? "speaker.wave.2.circle" : "speaker.wave.3.fill")
+                Button { wall.showMixer.toggle() } label: {
+                    Image(systemName: wall.audioMode == .focus ? "speaker.wave.2.circle" : "slider.vertical.3")
                 }
-                .accessibilityLabel("Audio mode")
+                .accessibilityLabel("Audio mixer")
+                .popover(isPresented: $wall.showMixer) {
+                    MixerView(wall: wall)
+                        .presentationCompactAdaptation(.popover)
+                }
+
+                Button { withAnimation { wall.cleanScreen = true } } label: { Image(systemName: "eye.slash") }
+                    .accessibilityLabel("Hide all controls")
 
                 Button { withAnimation { barOpen = false } } label: { Image(systemName: "chevron.up") }
                     .accessibilityLabel("Hide toolbar")

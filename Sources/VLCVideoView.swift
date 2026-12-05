@@ -5,7 +5,18 @@ import UIKit
 /// bounds *at the moment playback starts* (often 0×0 before layout) and doesn't reliably
 /// follow later size changes, which left pictures tiny or off-size. Forcing every subview
 /// to fill our bounds on each layout pass keeps the picture matched to the pane.
+///
+/// The surface also carries the pane's digital zoom: a scale plus a pan offset applied as a
+/// transform. The host clips to its bounds, so zooming crops into the picture.
 final class VideoSurface: UIView {
+    static let maxZoom: CGFloat = 100
+
+    private(set) var zoom: CGFloat = 1
+    /// Offset of the picture's centre from the pane's centre, in points.
+    private(set) var pan: CGPoint = .zero
+    /// Called whenever `zoom` changes.
+    var onZoomChange: ((CGFloat) -> Void)?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
@@ -21,12 +32,46 @@ final class VideoSurface: UIView {
             view.frame = bounds
             view.setNeedsLayout()
         }
+        // The pane was resized (fold, rotation, pane count): keep the pan inside the picture.
+        applyTransform()
     }
 
     override func didAddSubview(_ subview: UIView) {
         super.didAddSubview(subview)
         subview.frame = bounds
         subview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    }
+
+    /// Sets the zoom so the picture point under `focus` stays put.
+    /// - Parameters:
+    ///   - start: zoom and pan to scale from (a pinch's starting state); defaults to the current state.
+    ///   - focus: the point to zoom around, relative to the pane's centre. `.zero` zooms on the centre.
+    func setZoom(_ z: CGFloat, from start: (zoom: CGFloat, pan: CGPoint)? = nil, focus: CGPoint = .zero) {
+        let (z0, p0) = start ?? (zoom, pan)
+        let z1 = min(max(z, 1), Self.maxZoom)
+        let k = z1 / max(z0, 1)
+        // A picture point c shows at pan + zoom·c. Keep the point under `focus` there.
+        pan = CGPoint(x: focus.x - (focus.x - p0.x) * k, y: focus.y - (focus.y - p0.y) * k)
+        let changed = z1 != zoom
+        zoom = z1
+        applyTransform()
+        if changed { onZoomChange?(zoom) }
+    }
+
+    func setPan(_ p: CGPoint) {
+        pan = p
+        applyTransform()
+    }
+
+    private func applyTransform() {
+        // Never pan past the picture's edge.
+        let maxX = bounds.width * (zoom - 1) / 2
+        let maxY = bounds.height * (zoom - 1) / 2
+        pan.x = min(max(pan.x, -maxX), maxX)
+        pan.y = min(max(pan.y, -maxY), maxY)
+        // Scale about the centre first, then translate.
+        let t = CGAffineTransform(translationX: pan.x, y: pan.y).scaledBy(x: zoom, y: zoom)
+        if transform != t { transform = t }
     }
 }
 
@@ -36,7 +81,11 @@ final class VideoHost: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        surface?.frame = bounds
+        // bounds + center rather than frame: the surface may carry a zoom transform.
+        guard let surface else { return }
+        let size = CGRect(origin: .zero, size: bounds.size)
+        if surface.bounds != size { surface.bounds = size }
+        surface.center = CGPoint(x: bounds.midX, y: bounds.midY)
     }
 }
 

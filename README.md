@@ -7,7 +7,9 @@ A multi-pane media player for iPhone Duo (and any iPhone or iPad). It plays 1–
 - **1–4 panes.** Use the toolbar's 1 / 2 / 3 / 4 selector to set how many panes are on screen.
 - **Separate controls for each pane.** Every pane has its own play/pause, ±10 s skip, seek bar, volume (up to 150 % boost), mute, speed (0.5×–2×), loop, and its own source (a file or a stream URL).
 - **Layout that adapts to the screen.** For each screen shape, the app picks the row arrangement that gives the smallest pane the most 16:9 picture. On the narrow outer display, panes stack vertically. On the wide inner display or in landscape, they form a grid. When you fold, unfold, or rotate, the layout switches without restarting playback, because each pane's video surface moves to its new spot instead of being rebuilt.
-- **Audio routing.** In "Focused pane only" mode (the default), you hear only the pane you last tapped, which has an accent border. The 🎧 button in a pane makes it the only one you hear. Switch to "All panes" mode to hear everything, then use each pane's volume to balance them.
+- **Audio mixer.** By default you hear every pane at once. The mixer button in the toolbar opens a panel with a volume slider (0–150 %) and a mute button for each pane, so you can balance the videos against each other. **Reset** puts every pane back to 100 % and unmuted. Choose "Focused only" in the mixer to hear only the pane you last tapped. The 🎧 button in a pane makes it the only one you hear.
+- **Clean screen.** The 👁 button in the toolbar hides every icon on screen: the toolbar, each pane's controls, and the focus border. Long-press any video to bring them back. Long-press again to hide them.
+- **Zoom (dolly in).** Each pane has its own digital zoom, up to 100×. Pinch on a video to zoom around your fingers, and drag to move around a zoomed picture. In the pane's controls, hold **+** to dolly in or **−** to dolly out. The zoom readout between them opens presets (1×, 2×, 5×, 10×, 20×, 50×, 100×), which glide smoothly to that zoom, and a **Dolly speed** setting (slow, medium, fast). **Match all panes** sets every pane to the same zoom. Zoom enlarges the decoded picture, so it gets soft at high zoom.
 - **Play all / Pause all** buttons are in the toolbar. You can collapse the toolbar to a small grid button.
 - Controls hide on their own after 4 s while a pane is playing. Tap a pane to show its controls again.
 
@@ -63,10 +65,11 @@ In Xcode, select the DuoPlayer target and go to **Signing & Capabilities**. Choo
 | File | Role |
 |---|---|
 | `Sources/PlayerPane.swift` | One VLC player: media, transport, audio state, and delegate callbacks |
-| `Sources/VLCVideoView.swift` | SwiftUI host that moves a pane's persistent video surface into place |
+| `Sources/VLCVideoView.swift` | SwiftUI host that moves a pane's persistent video surface into place, and the zoom transform |
 | `Sources/Wall.swift` | Pane list, focus, audio routing, and the layout chooser |
 | `Sources/WallView.swift` | The grid, the toolbar, and the shared file picker / URL prompt |
-| `Sources/PaneView.swift` | Overlay controls for each pane |
+| `Sources/PaneView.swift` | Overlay controls, zoom gestures, and dolly buttons for each pane |
+| `Sources/MixerView.swift` | The audio mixer panel |
 | `project.yml`, `Podfile` | Project generation and the MobileVLCKit dependency |
 
 ## License

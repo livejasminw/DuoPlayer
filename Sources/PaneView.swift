@@ -6,6 +6,10 @@ struct PaneView: View {
     @ObservedObject var wall: Wall
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
+    @State private var pinchStart: ZoomStart?
+    @State private var dragStart: CGPoint?
+
+    private struct ZoomStart { var zoom: CGFloat; var pan: CGPoint }
 
     private var focused: Bool { wall.focusedID == pane.id }
     private var multi: Bool { wall.count > 1 }
@@ -19,7 +23,7 @@ struct PaneView: View {
 
                 if !pane.hasMedia {
                     emptyState(compact: compact)
-                } else if controlsVisible {
+                } else if controlsVisible && !wall.cleanScreen {
                     controls(compact: compact).transition(.opacity)
                 }
 
@@ -35,13 +39,25 @@ struct PaneView: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 wall.focus(pane)
+                guard !wall.cleanScreen else { return }
                 let show = !controlsVisible
                 withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = show }
                 if show { poke() }
             }
+            // Long-press anywhere on a video: hide or show every icon on screen.
+            .onLongPressGesture(minimumDuration: 0.6) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                let clean = !wall.cleanScreen
+                withAnimation(.easeInOut(duration: 0.2)) { wall.cleanScreen = clean }
+                if !clean {
+                    controlsVisible = true
+                    poke()
+                }
+            }
+            .gesture(zoomGesture(in: geo.size))
         }
         .overlay {
-            if multi && focused {
+            if multi && focused && !wall.cleanScreen {
                 Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
             }
         }
@@ -89,7 +105,13 @@ struct PaneView: View {
             VStack(spacing: compact ? 4 : 8) {
                 topBar(compact: compact)
                 Spacer(minLength: 0)
-                transport(compact: compact)
+                ZStack {
+                    transport(compact: compact)
+                    HStack {
+                        Spacer()
+                        zoomStrip(compact: compact)
+                    }
+                }
                 Spacer(minLength: 0)
                 bottomBar(compact: compact)
             }
@@ -189,13 +211,106 @@ struct PaneView: View {
         }
     }
 
+    // MARK: Zoom
+
+    private var spd: Double { wall.dollySpeed.secondsPerDoubling }
+
+    private static func zoomText(_ z: CGFloat) -> String {
+        z < 9.95 ? String(format: "%.1fx", z) : String(format: "%.0fx", z)
+    }
+
+    /// Hold + to dolly in, hold − to dolly out; the readout opens the presets.
+    private func zoomStrip(compact: Bool) -> some View {
+        VStack(spacing: compact ? 4 : 10) {
+            Button {} label: { Image(systemName: "plus.magnifyingglass").padding(4) }
+                .buttonStyle(HoldStyle { pressed in
+                    if pressed { pane.beginDolly(zoomingIn: true, secondsPerDoubling: spd) } else { pane.endDolly() }
+                    poke()
+                })
+                .accessibilityLabel("Hold to dolly in")
+
+            Menu {
+                ForEach(PlayerPane.zoomPresets, id: \.self) { z in
+                    Button { pane.dolly(to: z, secondsPerDoubling: spd); poke() } label: {
+                        Text(z == 1 ? "1x (reset)" : Self.zoomText(z))
+                    }
+                }
+                Divider()
+                Button { wall.dollyAll(to: pane.zoom) } label: {
+                    Label("Match all panes to \(Self.zoomText(pane.zoom))", systemImage: "square.grid.2x2")
+                }
+                Picker(selection: $wall.dollySpeed) {
+                    ForEach(Wall.DollySpeed.allCases) { Text($0.rawValue).tag($0) }
+                } label: {
+                    Label("Dolly speed", systemImage: "gauge.with.dots.needle.50percent")
+                }
+                .pickerStyle(.menu)
+            } label: {
+                Text(Self.zoomText(pane.zoom))
+                    .font(.caption.monospacedDigit().bold())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.black.opacity(0.45), in: Capsule())
+            }
+            .accessibilityLabel("Zoom presets")
+
+            Button {} label: { Image(systemName: "minus.magnifyingglass").padding(4) }
+                .buttonStyle(HoldStyle { pressed in
+                    if pressed { pane.beginDolly(zoomingIn: false, secondsPerDoubling: spd) } else { pane.endDolly() }
+                    poke()
+                })
+                .accessibilityLabel("Hold to dolly out")
+        }
+        .font(compact ? .body : .title3)
+        .onDisappear { pane.endDolly() }
+    }
+
+    /// Pinch to zoom around your fingers; drag to move around a zoomed picture.
+    private func zoomGesture(in size: CGSize) -> some Gesture {
+        let pinch = MagnifyGesture()
+            .onChanged { value in
+                let start = pinchStart ?? ZoomStart(zoom: pane.videoView.zoom, pan: pane.pan)
+                if pinchStart == nil {
+                    pinchStart = start
+                    wall.focus(pane)
+                }
+                let focus = CGPoint(x: value.startLocation.x - size.width / 2,
+                                    y: value.startLocation.y - size.height / 2)
+                pane.setZoom(start.zoom * value.magnification, from: (zoom: start.zoom, pan: start.pan), focus: focus)
+            }
+            .onEnded { _ in pinchStart = nil }
+        let drag = DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard pinchStart == nil, pane.videoView.zoom > 1 else { return }
+                let start = dragStart ?? pane.pan
+                if dragStart == nil { dragStart = start }
+                pane.setPan(CGPoint(x: start.x + value.translation.width, y: start.y + value.translation.height))
+            }
+            .onEnded { _ in dragStart = nil }
+        return pinch.simultaneously(with: drag)
+    }
+
     /// Restart the auto-hide timer.
     private func poke() {
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, pane.isPlaying else { return }
+            guard !Task.isCancelled, pane.isPlaying, !pane.isDollying else {
+                if !Task.isCancelled, pane.isDollying { poke() }
+                return
+            }
             withAnimation(.easeOut(duration: 0.25)) { controlsVisible = false }
         }
+    }
+}
+
+/// A button style that reports press and release, for hold-to-dolly.
+private struct HoldStyle: ButtonStyle {
+    let onPress: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.5 : 1)
+            .onChange(of: configuration.isPressed) { _, pressed in onPress(pressed) }
     }
 }
